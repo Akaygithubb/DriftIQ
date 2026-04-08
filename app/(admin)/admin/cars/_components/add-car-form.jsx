@@ -154,10 +154,66 @@ const AddCarForm = () => {
   };
 
   useEffect(() => {
+    // Handle thrown errors (from useFetch catch block)
     if (processImageError) {
-      toast.error(processImageError.message || "Failed to upload car");
+      toast.error("AI processing failed.", {
+        description:
+          processImageError?.message ||
+          "Please fill in the car details manually. The image has been uploaded for reference.",
+        duration: 5000,
+      });
+
+      // Add image for reference and switch to manual tab
+      if (uploadedAiImage) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          setUploadedImages((prev) => [...prev, e.target.result]);
+        };
+        reader.readAsDataURL(uploadedAiImage);
+      }
+      setActiveTab("manual");
     }
-  }, [processImageError]);
+    // Handle returned error responses (from function return values)
+    else if (processImageResult && !processImageResult.success) {
+      const errorType = processImageResult.error;
+
+      if (errorType === "AI_QUOTA_EXCEEDED") {
+        toast.error("AI processing limit reached.", {
+          description:
+            processImageResult?.message ||
+            "You've reached your daily AI processing limit. Please fill in the car details manually or try again tomorrow.",
+          duration: 8000,
+        });
+      } else if (errorType === "AI_SERVICE_UNAVAILABLE") {
+        toast.error("AI processing temporarily unavailable.", {
+          description:
+            processImageResult?.message ||
+            "Please fill in the car details manually. The image has been uploaded for reference.",
+          duration: 6000,
+        });
+      } else {
+        // For other errors, show a generic message
+        toast.error("AI processing failed.", {
+          description:
+            processImageResult?.message ||
+            "Please fill in the car details manually. The image has been uploaded for reference.",
+          duration: 5000,
+        });
+      }
+
+      // Always add the image to uploaded images for reference when AI fails
+      if (uploadedAiImage) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          setUploadedImages((prev) => [...prev, e.target.result]);
+        };
+        reader.readAsDataURL(uploadedAiImage);
+      }
+
+      // Switch to manual tab so user can continue
+      setActiveTab("manual");
+    }
+  }, [processImageError, processImageResult, uploadedAiImage]);
 
   useEffect(()=>{
 
@@ -613,7 +669,12 @@ const AddCarForm = () => {
           <Card>
             <CardHeader>
               <CardTitle>AI-Powered Car Details Extraction</CardTitle>
-              <CardDescription> Upload an image of a car and let AI extract its details.</CardDescription>
+              <CardDescription>
+                Upload an image of a car and let AI extract its details automatically.
+                <span className="block text-xs text-muted-foreground mt-1">
+                  Uses Claude Vision (50/min) with Gemini fallback (20/day). Manual entry always available.
+                </span>
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="space-y-6">
@@ -644,7 +705,7 @@ const AddCarForm = () => {
                           {processImageLoading ? (
                             <>
                               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              Processing...
+                              Analyzing image...
                             </>
                           ) : (
                             <>
@@ -699,6 +760,11 @@ const AddCarForm = () => {
                     <li>• For difficult models, use multiple views</li>
                     <li>• Always verify AI-extracted information</li>
                   </ul>
+                  <div className="mt-3 pt-3 border-t border-amber-200">
+                    <p className="text-xs text-amber-600">
+                      <strong>AI Services:</strong> Claude Vision (50/min) → Gemini (20/day) → Manual entry
+                    </p>
+                  </div>
                 </div>
               </div>
             </CardContent>

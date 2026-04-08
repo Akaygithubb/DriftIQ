@@ -8,6 +8,41 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { v4 as uuidv4 } from "uuid";
 
+const GEMINI_EXTRACTION_MODELS = (
+  process.env.GEMINI_EXTRACTION_MODELS ||
+  "gemini-2.5-flash,gemini-2.0-flash,gemini-2.0-flash-lite"
+)
+  .split(",")
+  .map((model) => model.trim())
+  .filter(Boolean);
+
+function isQuotaError(error) {
+  const message = String(error?.message || "");
+  return (
+    message.includes("429") ||
+    message.includes("Too Many Requests") ||
+    message.toLowerCase().includes("quota") ||
+    message.toLowerCase().includes("exceeded")
+  );
+}
+
+function isServiceUnavailableError(error) {
+  const message = String(error?.message || "");
+  return (
+    message.includes("503") ||
+    message.includes("Service Unavailable") ||
+    message.toLowerCase().includes("high demand")
+  );
+}
+
+function isModelNotFoundError(error) {
+  const message = String(error?.message || "");
+  return (
+    message.includes("404") &&
+    (message.toLowerCase().includes("not found") ||
+      message.toLowerCase().includes("not supported"))
+  );
+}
 
 // Function to convert File to base64
 async function fileToBase64(file) {
@@ -18,24 +53,21 @@ async function fileToBase64(file) {
 
 export async function processCarImageWithAI(file) {
   try {
-
     if (!process.env.GEMINI_API_KEY) {
-      throw new Error("Gemini API key is not configured");
+      return {
+        success: false,
+        error: "AI_SERVICE_UNAVAILABLE",
+        message: "No AI service configured. Please continue with manual entry.",
+      };
     }
 
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
-
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" })
-
     const base64Image = await fileToBase64(file);
-
     const imagePart = {
       inlineData: {
         data: base64Image,
         mimeType: file.type,
       }
-    }
-
+    };
 
     const prompt = `
           Analyze this car image and extract the following information:
@@ -69,58 +101,89 @@ export async function processCarImageWithAI(file) {
       Only respond with the JSON object, nothing else.
           `;
 
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    let lastError = null;
 
-    const result = await model.generateContent([imagePart, prompt])
-    const response = await result.response;
-    const text = response.text();
-    const cleanedText = text.replace(/```(?:json)?\n?/g, "").trim();
+    for (const modelName of GEMINI_EXTRACTION_MODELS) {
+      try {
+        const model = genAI.getGenerativeModel({ model: modelName });
+        const result = await model.generateContent([imagePart, prompt]);
+        const response = await result.response;
+        const text = response.text();
+        const cleanedText = text.replace(/```(?:json)?\n?/g, "").trim();
+        const carDetails = JSON.parse(cleanedText);
 
+        const requiredFields = [
+          "make",
+          "model",
+          "year",
+          "color",
+          "bodyType",
+          "price",
+          "mileage",
+          "fuelType",
+          "transmission",
+          "description",
+          "confidence",
+        ];
 
-    try {
-
-      const carDetails = JSON.parse(cleanedText);
-
-      // Validate the response format
-      const requiredFields = [
-        "make",
-        "model",
-        "year",
-        "color",
-        "bodyType",
-        "price",
-        "mileage",
-        "fuelType",
-        "transmission",
-        "description",
-        "confidence",
-      ];
-
-      const missingFields = requiredFields.filter(
-        (field) => !(field in carDetails)
-      );
-
-      if (missingFields.length > 0) {
-        throw new Error(
-          `AI response missing required fields: ${missingFields.join(", ")}`
+        const missingFields = requiredFields.filter(
+          (field) => !(field in carDetails)
         );
+
+        if (missingFields.length > 0) {
+          throw new Error(
+            `AI response missing required fields: ${missingFields.join(", ")}`
+          );
+        }
+
+        return {
+          success: true,
+          data: carDetails,
+        };
+      } catch (modelError) {
+        lastError = modelError;
+        if (isQuotaError(modelError) || isModelNotFoundError(modelError)) {
+          continue;
+        }
+        throw modelError;
       }
+    }
 
-      // Return success response with data
-      return {
-        success: true,
-        data: carDetails,
-      };
-
-    } catch (error) {
-      console.error("Failed to parse AI response:", parseError);
-      return {
-        success: false,
-        error: "Failed to parse AI response",
-      };
+    if (lastError) {
+      throw lastError;
     }
 
   } catch (error) {
-    throw new Error("Gemini API error:" + error.message);
+    console.error("AI processing error:", error);
+    // Handle specific error types
+    if (isQuotaError(error)) {
+      return {
+        success: false,
+        error: "AI_QUOTA_EXCEEDED",
+        message: "AI processing quota exceeded. Please continue with manual entry or try again tomorrow.",
+      };
+    }
+    if (isServiceUnavailableError(error)) {
+      return {
+        success: false,
+        error: "AI_SERVICE_UNAVAILABLE",
+        message: "AI service temporarily unavailable. Please continue with manual entry.",
+      };
+    }
+    if (isModelNotFoundError(error)) {
+      return {
+        success: false,
+        error: "AI_MODEL_UNAVAILABLE",
+        message:
+          "Configured AI model is unavailable. Please update GEMINI_EXTRACTION_MODELS and try again.",
+      };
+    }
+    return {
+      success: false,
+      error: "AI_PROCESSING_FAILED",
+      message: "AI processing failed. Please continue with manual entry.",
+    };
   }
 }
 
