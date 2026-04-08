@@ -1,9 +1,4 @@
-
-import {clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
-import arcjet, { createMiddleware, detectBot, shield } from "@arcjet/next";
-
-
-import { NextResponse } from "next/server";
+import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
 const isProtectedRoute = createRouteMatcher([
     "/admin(.*)",
@@ -11,35 +6,11 @@ const isProtectedRoute = createRouteMatcher([
     "/reservations(.*)",
 ]);
 
-const aj=arcjet({
-  key: process.env.ARCJET_KEY,
-  log: console, 
-  rules:[
-    // Shield protection for content and security
-    shield({
-      mode: "LIVE",
-    }),
-    detectBot({
-      mode: "LIVE", // will block requests. Use "DRY_RUN" to log only
-      allow: [
-        "CATEGORY:SEARCH_ENGINE", // Google, Bing, etc
-        // See the full list at https://arcjet.com/bot-list
-      ],
-    })
-  ]
-})
-
-const clerk= clerkMiddleware(async (auth, req) => {
-    const { userId } =await auth();
-
-     if (!userId && isProtectedRoute(req)) {
-    const { redirectToSignIn } = await auth();
-    return redirectToSignIn();
+export default clerkMiddleware(async (auth, req) => {
+  if (isProtectedRoute(req)) {
+    await auth.protect();
   }
-  return NextResponse.next();
 });
-// Chain middlewares - ArcJet runs first, then Clerk
-export default createMiddleware(aj, clerk);
 
 export const config = {
   matcher: [
