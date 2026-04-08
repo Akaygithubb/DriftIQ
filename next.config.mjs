@@ -1,16 +1,17 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-    experimental: {
-        serverComponentsHmrCache: false, // defaults to true
-      },
-
       images: {
         remotePatterns: [
           {
             protocol: "https",
             hostname: "mgzehhsjgxbovigzaaja.supabase.co",
           },
+          {
+            protocol: "https",
+            hostname: "cfwycvkidpcxdyhgtvap.supabase.co",
+          },
         ],
+        unoptimized: true, // Disable image optimization for external images
       },
     
 
